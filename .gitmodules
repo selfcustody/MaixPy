@@ -13,9 +13,6 @@
 [submodule "tools/spiffs/mkspiffs"]
 	path = tools/spiffs/mkspiffs
 	url = https://github.com/igrr/mkspiffs.git
-[submodule "components/micropython/port/src/secp256k1-embedded"]
-	path = components/micropython/port/src/secp256k1-embedded
-	url = https://github.com/diybitcoinhardware/secp256k1-embedded
 [submodule "components/micropython/port/src/uhashlib"]
 	path = components/micropython/port/src/uhashlib
 	url = https://github.com/selfcustody/uhashlib
@@ -31,3 +28,6 @@
 [submodule "components/micropython/port/src/k_quirc"]
 	path = components/micropython/port/src/k_quirc
 	url = https://github.com/selfcustody/k_quirc.git
+[submodule "components/micropython/port/src/secp256k1/secp256k1"]
+	path = components/micropython/port/src/secp256k1/secp256k1
+	url = https://github.com/bitcoin-core/secp256k1.git
