@@ -91,7 +91,7 @@ menu "Micropython configurations"
 			default n
 
 		config MAIXPY_SECP256K1_ENABLE
-			bool "Enable secp256k1-embedded module"
+			bool "Enable secp256k1 module"
 			default n
 
 		config MAIXPY_SHANNON_ENABLE
