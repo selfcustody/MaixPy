@@ -2,8 +2,8 @@
 // Taken from mpy/libsecp256k1.c of
 // https://github.com/diybitcoinhardware/secp256k1-embedded (commit 036f465)
 // and adapted to libsecp256k1 v0.8.0. MIT licensed, see LICENSE.
+// Only part of the original module is kept, see the table at the end.
 
-#include <assert.h>
 #include <string.h>
 #include <stdlib.h>
 #include "include/secp256k1.h"
@@ -31,11 +31,10 @@
 STATIC unsigned char preallocated_ctx[PREALLOCATED_CTX_SIZE];
 STATIC secp256k1_context * ctx = NULL;
 
-void maybe_init_ctx(){
+STATIC void maybe_init_ctx(){
     if(ctx != NULL){
         return;
     }
-    // ctx = secp256k1_context_create(SECP256K1_CONTEXT_VERIFY | SECP256K1_CONTEXT_SIGN);
     ctx = secp256k1_context_preallocated_create((void *)preallocated_ctx, SECP256K1_CONTEXT_NONE);
 }
 
@@ -298,116 +297,11 @@ STATIC mp_obj_t usecp256k1_ecdsa_signature_normalize(const mp_obj_t arg){
 
 STATIC MP_DEFINE_CONST_FUN_OBJ_1(usecp256k1_ecdsa_signature_normalize_obj, usecp256k1_ecdsa_signature_normalize);
 
-// same as secp256k1_nonce_function_rfc6979
-STATIC mp_obj_t usecp256k1_nonce_function_default(mp_uint_t n_args, const mp_obj_t *args){
-    mp_buffer_info_t msgbuf;
-    mp_get_buffer_raise(args[0], &msgbuf, MP_BUFFER_READ);
-    if(msgbuf.len != 32){
-        mp_raise_ValueError(MP_ERROR_TEXT("Message should be 32 bytes long"));
-        return mp_const_none;
-    }
-    mp_buffer_info_t secbuf;
-    mp_get_buffer_raise(args[1], &secbuf, MP_BUFFER_READ);
-    if(secbuf.len != 32){
-        mp_raise_ValueError(MP_ERROR_TEXT("Secret should be 32 bytes long"));
-        return mp_const_none;
-    }
-    unsigned char *algo16 = NULL;
-    void *data = NULL;
-    int attempt = 0;
-    // result
-    vstr_t nonce;
-    vstr_init_len(&nonce, 32);
-    if(n_args > 2){
-        if(args[2] != mp_const_none){
-            mp_buffer_info_t algbuf;
-            mp_get_buffer_raise(args[0], &algbuf, MP_BUFFER_READ);
-            algo16 = algbuf.buf;
-        }
-        if(n_args > 3 && args[3]!=mp_const_none){
-            mp_buffer_info_t databuf;
-            if (!mp_get_buffer(args[3], &databuf, MP_BUFFER_READ)) {
-                data = (void*) args[3];
-            }else{
-                data = (void*) databuf.buf;
-            }
-        }
-        if(n_args > 4){
-            attempt = mp_obj_get_int(args[4]);
-        }
-    }
-    int res = secp256k1_nonce_function_default((unsigned char*)nonce.buf, msgbuf.buf, secbuf.buf, algo16, data, attempt);
-    if(!res){
-        mp_raise_ValueError(MP_ERROR_TEXT("Failed to calculate nonce"));
-        return mp_const_none;
-    }
-    return mp_obj_new_str_from_vstr(&mp_type_bytes, &nonce);
-}
-STATIC MP_DEFINE_CONST_FUN_OBJ_VAR(usecp256k1_nonce_function_default_obj, 2, usecp256k1_nonce_function_default);
-
-STATIC mp_obj_t mp_nonce_callback = NULL;
-STATIC mp_obj_t mp_nonce_data = NULL;
-
-STATIC int usecp256k1_nonce_function(
-    unsigned char *nonce32,
-    const unsigned char *msg32,
-    const unsigned char *key32,
-    const unsigned char *algo16,
-    void *data,
-    unsigned int attempt
-    ){
-
-    return secp256k1_nonce_function_default(nonce32, msg32, key32, algo16, data, attempt);
-    // TODO: make nonce function compatible with ctypes
-    // if(!mp_obj_is_callable(mp_nonce_callback)){
-    //     mp_raise_ValueError(MP_ERROR_TEXT("Nonce callback should be callable..."));
-    //     return mp_const_none;
-    // }
-
-    // if(attempt > 100){
-    //     mp_raise_ValueError(MP_ERROR_TEXT("Too many attempts... Invalid function?"));
-    //     // not sure it will ever get here, but just in case
-    //     return secp256k1_nonce_function_default(nonce32, msg32, key32, algo16, data, attempt);
-    // }
-    // mp_obj_t mp_args[5];
-    // mp_args[0] = mp_obj_new_bytes(msg32, 32);
-    // mp_args[1] = mp_obj_new_bytes(key32, 32);
-    // if(algo16!=NULL){
-    //     mp_args[2] = mp_obj_new_bytes(key32, 16);
-    // }else{
-    //     mp_args[2] = mp_const_none;
-    // }
-    // if(mp_nonce_data!=NULL){
-    //     mp_args[3] = mp_nonce_data;
-    // }else{
-    //     mp_args[3] = mp_const_none;
-    // }
-    // mp_args[4] = mp_obj_new_int_from_uint(attempt);
-
-    // mp_obj_t mp_res = mp_call_function_n_kw(mp_nonce_callback , 5, 0, mp_args);
-    // if(mp_res == mp_const_none){
-    //     return 0;
-    // }
-    // mp_buffer_info_t buffer_info;
-    // if (!mp_get_buffer(mp_res, &buffer_info, MP_BUFFER_READ)) {
-    //     return 0;
-    // }
-    // if(buffer_info.len < 32){
-    //     mp_raise_ValueError(MP_ERROR_TEXT("Returned nonce is less than 32 bytes"));
-    //     return 0;
-    // }
-    // memcpy(nonce32, (byte*)buffer_info.buf, 32);
-    // return 1;
-}
-
-// msg, secret, [callback, data]
+// msg, secret, [nonce function, data]
+// The nonce function argument is ignored: nonces always come from the
+// library default (RFC6979), and data is the extra entropy it takes.
 STATIC mp_obj_t usecp256k1_ecdsa_sign(mp_uint_t n_args, const mp_obj_t *args){
     maybe_init_ctx();
-    mp_nonce_data = NULL;
-    if(n_args < 2){
-        mp_raise_ValueError(MP_ERROR_TEXT("Function requires at least two arguments: message and private key"));
-        return mp_const_none;
-    }
     mp_buffer_info_t msgbuf;
     mp_get_buffer_raise(args[0], &msgbuf, MP_BUFFER_READ);
     if(msgbuf.len != 32){
@@ -426,21 +320,15 @@ STATIC mp_obj_t usecp256k1_ecdsa_sign(mp_uint_t n_args, const mp_obj_t *args){
     mp_buffer_info_t databuf;
     void * data = NULL;
 
-    int res=0;
-    if(n_args == 2){
-        res = secp256k1_ecdsa_sign(ctx, &sig, msgbuf.buf, secbuf.buf, NULL, NULL);
-    }else if(n_args >= 3){
-        mp_nonce_callback = args[2];
-        if(n_args > 3){
-            mp_get_buffer_raise(args[3], &databuf, MP_BUFFER_READ);
-            if(databuf.len != 32){
-                mp_raise_ValueError(MP_ERROR_TEXT("Data should be 32 bytes long"));
-                return mp_const_none;
-            }
-            data = databuf.buf;
+    if(n_args > 3){
+        mp_get_buffer_raise(args[3], &databuf, MP_BUFFER_READ);
+        if(databuf.len != 32){
+            mp_raise_ValueError(MP_ERROR_TEXT("Data should be 32 bytes long"));
+            return mp_const_none;
         }
-        res = secp256k1_ecdsa_sign(ctx, &sig, msgbuf.buf, secbuf.buf, usecp256k1_nonce_function, data);
+        data = databuf.buf;
     }
+    int res = secp256k1_ecdsa_sign(ctx, &sig, msgbuf.buf, secbuf.buf, NULL, data);
     if(!res){
         mp_raise_ValueError(MP_ERROR_TEXT("Failed to sign"));
         return mp_const_none;
@@ -452,7 +340,7 @@ STATIC mp_obj_t usecp256k1_ecdsa_sign(mp_uint_t n_args, const mp_obj_t *args){
 
     return mp_obj_new_str_from_vstr(&mp_type_bytes, &vstr);
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_VAR(usecp256k1_ecdsa_sign_obj, 2, usecp256k1_ecdsa_sign);
+STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(usecp256k1_ecdsa_sign_obj, 2, 4, usecp256k1_ecdsa_sign);
 
 // verify secret key
 STATIC mp_obj_t usecp256k1_ec_seckey_verify(const mp_obj_t arg){
@@ -497,57 +385,6 @@ STATIC mp_obj_t usecp256k1_ec_privkey_negate(mp_obj_t arg){
 
 STATIC MP_DEFINE_CONST_FUN_OBJ_1(usecp256k1_ec_privkey_negate_obj, usecp256k1_ec_privkey_negate);
 
-// return neg of pubkey
-STATIC mp_obj_t usecp256k1_ec_pubkey_negate(mp_obj_t arg){
-    maybe_init_ctx();
-    mp_buffer_info_t buf;
-    mp_get_buffer_raise(arg, &buf, MP_BUFFER_READ);
-    if(buf.len != 64){
-        mp_raise_ValueError(MP_ERROR_TEXT("Publick key should be 64 bytes long"));
-        return mp_const_none;
-    }
-
-    vstr_t vstr;
-    vstr_init_len(&vstr, 64);
-    memcpy((byte*)vstr.buf, buf.buf, 64);
-
-    int res = secp256k1_ec_pubkey_negate(ctx, (secp256k1_pubkey *)vstr.buf);
-    if(!res){ // never happens according to the API
-        mp_raise_ValueError(MP_ERROR_TEXT("Failed to negate the public key"));
-        return mp_const_none;
-    }
-    return mp_obj_new_str_from_vstr(&mp_type_bytes, &vstr);
-}
-
-STATIC MP_DEFINE_CONST_FUN_OBJ_1(usecp256k1_ec_pubkey_negate_obj, usecp256k1_ec_pubkey_negate);
-
-// tweak private key in place
-STATIC mp_obj_t usecp256k1_ec_privkey_tweak_add(mp_obj_t privarg, const mp_obj_t tweakarg){
-    maybe_init_ctx();
-    mp_buffer_info_t privbuf;
-    mp_get_buffer_raise(privarg, &privbuf, MP_BUFFER_READ);
-    if(privbuf.len != 32){
-        mp_raise_ValueError(MP_ERROR_TEXT("Private key should be 32 bytes long"));
-        return mp_const_none;
-    }
-
-    mp_buffer_info_t tweakbuf;
-    mp_get_buffer_raise(tweakarg, &tweakbuf, MP_BUFFER_READ);
-    if(tweakbuf.len != 32){
-        mp_raise_ValueError(MP_ERROR_TEXT("Tweak should be 32 bytes long"));
-        return mp_const_none;
-    }
-
-    int res = secp256k1_ec_seckey_tweak_add(ctx, privbuf.buf, tweakbuf.buf);
-    if(!res){ // never happens according to the API
-        mp_raise_ValueError(MP_ERROR_TEXT("Failed to tweak the private key"));
-        return mp_const_none;
-    }
-    return mp_const_none;
-}
-
-STATIC MP_DEFINE_CONST_FUN_OBJ_2(usecp256k1_ec_privkey_tweak_add_obj, usecp256k1_ec_privkey_tweak_add);
-
 // add private key
 STATIC mp_obj_t usecp256k1_ec_privkey_add(mp_obj_t privarg, const mp_obj_t tweakarg){
     maybe_init_ctx();
@@ -569,7 +406,7 @@ STATIC mp_obj_t usecp256k1_ec_privkey_add(mp_obj_t privarg, const mp_obj_t tweak
     vstr_init_len(&priv2, 32);
     memcpy((byte*)priv2.buf, privbuf.buf, 32);
 
-    int res = secp256k1_ec_seckey_tweak_add(ctx, priv2.buf, tweakbuf.buf);
+    int res = secp256k1_ec_seckey_tweak_add(ctx, (unsigned char *)priv2.buf, tweakbuf.buf);
     if(!res){ // never happens according to the API
         mp_raise_ValueError("Failed to tweak the private key");
         return mp_const_none;
@@ -583,7 +420,7 @@ STATIC MP_DEFINE_CONST_FUN_OBJ_2(usecp256k1_ec_privkey_add_obj, usecp256k1_ec_pr
 STATIC mp_obj_t usecp256k1_ec_pubkey_tweak_add(mp_obj_t pubarg, const mp_obj_t tweakarg){
     maybe_init_ctx();
     mp_buffer_info_t pubbuf;
-    mp_get_buffer_raise(pubarg, &pubbuf, MP_BUFFER_READ);
+    mp_get_buffer_raise(pubarg, &pubbuf, MP_BUFFER_RW);
     if(pubbuf.len != 64){
         mp_raise_ValueError(MP_ERROR_TEXT("Public key should be 64 bytes long"));
         return mp_const_none;
@@ -642,38 +479,11 @@ STATIC mp_obj_t usecp256k1_ec_pubkey_add(mp_obj_t pubarg, const mp_obj_t tweakar
 
 STATIC MP_DEFINE_CONST_FUN_OBJ_2(usecp256k1_ec_pubkey_add_obj, usecp256k1_ec_pubkey_add);
 
-// tweak private key in place (multiply by tweak)
-STATIC mp_obj_t usecp256k1_ec_privkey_tweak_mul(mp_obj_t privarg, const mp_obj_t tweakarg){
-    maybe_init_ctx();
-    mp_buffer_info_t privbuf;
-    mp_get_buffer_raise(privarg, &privbuf, MP_BUFFER_READ);
-    if(privbuf.len != 32){
-        mp_raise_ValueError(MP_ERROR_TEXT("Private key should be 32 bytes long"));
-        return mp_const_none;
-    }
-
-    mp_buffer_info_t tweakbuf;
-    mp_get_buffer_raise(tweakarg, &tweakbuf, MP_BUFFER_READ);
-    if(tweakbuf.len != 32){
-        mp_raise_ValueError(MP_ERROR_TEXT("Tweak should be 32 bytes long"));
-        return mp_const_none;
-    }
-
-    int res = secp256k1_ec_seckey_tweak_mul(ctx, privbuf.buf, tweakbuf.buf);
-    if(!res){ // never happens according to the API
-        mp_raise_ValueError(MP_ERROR_TEXT("Failed to tweak the public key"));
-        return mp_const_none;
-    }
-    return mp_const_none;
-}
-
-STATIC MP_DEFINE_CONST_FUN_OBJ_2(usecp256k1_ec_privkey_tweak_mul_obj, usecp256k1_ec_privkey_tweak_mul);
-
 // tweak public key in place (multiply by tweak)
 STATIC mp_obj_t usecp256k1_ec_pubkey_tweak_mul(mp_obj_t pubarg, const mp_obj_t tweakarg){
     maybe_init_ctx();
     mp_buffer_info_t pubbuf;
-    mp_get_buffer_raise(pubarg, &pubbuf, MP_BUFFER_READ);
+    mp_get_buffer_raise(pubarg, &pubbuf, MP_BUFFER_RW);
     if(pubbuf.len != 64){
         mp_raise_ValueError(MP_ERROR_TEXT("Public key should be 64 bytes long"));
         return mp_const_none;
@@ -826,14 +636,11 @@ STATIC mp_obj_t usecp256k1_keypair_create(mp_obj_t arg){
 STATIC MP_DEFINE_CONST_FUN_OBJ_1(usecp256k1_keypair_create_obj, usecp256k1_keypair_create);
 
 
-// msg, secret, [callback, data]
+// msg, secret or keypair, [nonce function, aux]
+// The nonce function argument is ignored: nonces always come from the
+// library default (BIP-340), and aux is its auxiliary random data.
 STATIC mp_obj_t usecp256k1_schnorrsig_sign(mp_uint_t n_args, const mp_obj_t *args){
     maybe_init_ctx();
-    mp_nonce_data = NULL;
-    if(n_args < 2){
-        mp_raise_ValueError(MP_ERROR_TEXT("Function requires at least two arguments: message and private key"));
-        return mp_const_none;
-    }
     mp_buffer_info_t msgbuf;
     mp_get_buffer_raise(args[0], &msgbuf, MP_BUFFER_READ);
     if(msgbuf.len != 32){
@@ -862,21 +669,15 @@ STATIC mp_obj_t usecp256k1_schnorrsig_sign(mp_uint_t n_args, const mp_obj_t *arg
     mp_buffer_info_t databuf;
     void * data = NULL;
 
-    int res=0;
-    if(n_args == 2){
-        res = secp256k1_schnorrsig_sign32(ctx, sig, msgbuf.buf, (secp256k1_keypair *)keypair, NULL);
-    }else if(n_args >= 3){
-        mp_nonce_callback = args[2];
-        if(n_args > 3){
-            mp_get_buffer_raise(args[3], &databuf, MP_BUFFER_READ);
-            if(databuf.len != 32){
-                mp_raise_ValueError(MP_ERROR_TEXT("Data should be 32 bytes long"));
-                return mp_const_none;
-            }
-            data = databuf.buf;
+    if(n_args > 3){
+        mp_get_buffer_raise(args[3], &databuf, MP_BUFFER_READ);
+        if(databuf.len != 32){
+            mp_raise_ValueError(MP_ERROR_TEXT("Data should be 32 bytes long"));
+            return mp_const_none;
         }
-        res = secp256k1_schnorrsig_sign32(ctx, sig, msgbuf.buf, (secp256k1_keypair *)keypair, data);
+        data = databuf.buf;
     }
+    int res = secp256k1_schnorrsig_sign32(ctx, sig, msgbuf.buf, (secp256k1_keypair *)keypair, data);
     if(!res){
         mp_raise_ValueError(MP_ERROR_TEXT("Failed to sign"));
         return mp_const_none;
@@ -889,18 +690,15 @@ STATIC mp_obj_t usecp256k1_schnorrsig_sign(mp_uint_t n_args, const mp_obj_t *arg
     return mp_obj_new_str_from_vstr(&mp_type_bytes, &vstr);
 }
 
-STATIC MP_DEFINE_CONST_FUN_OBJ_VAR(usecp256k1_schnorrsig_sign_obj, 2, usecp256k1_schnorrsig_sign);
+STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(usecp256k1_schnorrsig_sign_obj, 2, 4, usecp256k1_schnorrsig_sign);
 
 /**************************** recoverable ***************************/
 
-// msg, secret, [callback, data]
+// msg, secret, [nonce function, data]
+// The nonce function argument is ignored: nonces always come from the
+// library default (RFC6979), and data is the extra entropy it takes.
 STATIC mp_obj_t usecp256k1_ecdsa_sign_recoverable(mp_uint_t n_args, const mp_obj_t *args){
     maybe_init_ctx();
-    mp_nonce_data = NULL;
-    if(n_args < 2){
-        mp_raise_ValueError(MP_ERROR_TEXT("Function requires at least two arguments: message and private key"));
-        return mp_const_none;
-    }
     mp_buffer_info_t msgbuf;
     mp_get_buffer_raise(args[0], &msgbuf, MP_BUFFER_READ);
     if(msgbuf.len != 32){
@@ -915,25 +713,19 @@ STATIC mp_obj_t usecp256k1_ecdsa_sign_recoverable(mp_uint_t n_args, const mp_obj
         return mp_const_none;
     }
     secp256k1_ecdsa_recoverable_signature sig;
-    int res=0;
 
     mp_buffer_info_t databuf;
     void * data = NULL;
 
-    if(n_args == 2){
-        res = secp256k1_ecdsa_sign_recoverable(ctx, &sig, msgbuf.buf, secbuf.buf, NULL, NULL);
-    }else if(n_args >= 3){
-        mp_nonce_callback = args[2];
-        if(n_args > 3){
-            mp_get_buffer_raise(args[3], &databuf, MP_BUFFER_READ);
-            if(databuf.len != 32){
-                mp_raise_ValueError(MP_ERROR_TEXT("Data should be 32 bytes long"));
-                return mp_const_none;
-            }
-            data = databuf.buf;
+    if(n_args > 3){
+        mp_get_buffer_raise(args[3], &databuf, MP_BUFFER_READ);
+        if(databuf.len != 32){
+            mp_raise_ValueError(MP_ERROR_TEXT("Data should be 32 bytes long"));
+            return mp_const_none;
         }
-        res = secp256k1_ecdsa_sign_recoverable(ctx, &sig, msgbuf.buf, secbuf.buf, usecp256k1_nonce_function, data);
+        data = databuf.buf;
     }
+    int res = secp256k1_ecdsa_sign_recoverable(ctx, &sig, msgbuf.buf, secbuf.buf, NULL, data);
     if(!res){
         mp_raise_ValueError(MP_ERROR_TEXT("Failed to sign"));
         return mp_const_none;
@@ -945,7 +737,7 @@ STATIC mp_obj_t usecp256k1_ecdsa_sign_recoverable(mp_uint_t n_args, const mp_obj
 
     return mp_obj_new_str_from_vstr(&mp_type_bytes, &vstr);
 }
-STATIC MP_DEFINE_CONST_FUN_OBJ_VAR(usecp256k1_ecdsa_sign_recoverable_obj, 2, usecp256k1_ecdsa_sign_recoverable);
+STATIC MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(usecp256k1_ecdsa_sign_recoverable_obj, 2, 4, usecp256k1_ecdsa_sign_recoverable);
 
 /****************************** MODULE ******************************/
 
@@ -970,17 +762,11 @@ STATIC const mp_rom_map_elem_t secp256k1_module_globals_table[] = {
 
     { MP_ROM_QSTR(MP_QSTR_ecdsa_sign_recoverable), MP_ROM_PTR(&usecp256k1_ecdsa_sign_recoverable_obj) },
 
-    { MP_ROM_QSTR(MP_QSTR_nonce_function_default), MP_ROM_PTR(&usecp256k1_nonce_function_default_obj) },
-    { MP_ROM_QSTR(MP_QSTR_nonce_function_rfc6979), MP_ROM_PTR(&usecp256k1_nonce_function_default_obj) },
-
     { MP_ROM_QSTR(MP_QSTR_ec_seckey_verify), MP_ROM_PTR(&usecp256k1_ec_seckey_verify_obj) },
     { MP_ROM_QSTR(MP_QSTR_ec_privkey_negate), MP_ROM_PTR(&usecp256k1_ec_privkey_negate_obj) },
-    { MP_ROM_QSTR(MP_QSTR_ec_pubkey_negate), MP_ROM_PTR(&usecp256k1_ec_pubkey_negate_obj) },
-    { MP_ROM_QSTR(MP_QSTR_ec_privkey_tweak_add), MP_ROM_PTR(&usecp256k1_ec_privkey_tweak_add_obj) },
     { MP_ROM_QSTR(MP_QSTR_ec_privkey_add), MP_ROM_PTR(&usecp256k1_ec_privkey_add_obj) },
     { MP_ROM_QSTR(MP_QSTR_ec_pubkey_tweak_add), MP_ROM_PTR(&usecp256k1_ec_pubkey_tweak_add_obj) },
     { MP_ROM_QSTR(MP_QSTR_ec_pubkey_add), MP_ROM_PTR(&usecp256k1_ec_pubkey_add_obj) },
-    { MP_ROM_QSTR(MP_QSTR_ec_privkey_tweak_mul), MP_ROM_PTR(&usecp256k1_ec_privkey_tweak_mul_obj) },
     { MP_ROM_QSTR(MP_QSTR_ec_pubkey_tweak_mul), MP_ROM_PTR(&usecp256k1_ec_pubkey_tweak_mul_obj) },
     { MP_ROM_QSTR(MP_QSTR_ec_pubkey_combine), MP_ROM_PTR(&usecp256k1_ec_pubkey_combine_obj) },
     { MP_ROM_QSTR(MP_QSTR_EC_COMPRESSED), MP_ROM_INT(SECP256K1_EC_COMPRESSED) },
