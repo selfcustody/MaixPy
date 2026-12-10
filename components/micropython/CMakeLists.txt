@@ -309,14 +309,20 @@ if(CONFIG_COMPONENT_MICROPYTHON_ENABLE)
     add_definitions(-DK_QUIRC_ADAPTIVE_THRESHOLD -DK_QUIRC_BILINEAR_THRESHOLD -DK_QUIRC_DUAL_CORE)
     # secp256k1
     if(CONFIG_MAIXPY_SECP256K1_ENABLE)
-        list(APPEND ADD_INCLUDE "${mpy_port_dir}/src/secp256k1-embedded/secp256k1"
-                                "${mpy_port_dir}/src/secp256k1-embedded/secp256k1/src"
-                                "${mpy_port_dir}/src/secp256k1-embedded/mpy/config"
-                                )
-        list(APPEND ADD_SRCS "port/src/secp256k1-embedded/secp256k1/src/secp256k1.c")
-        list(APPEND ADD_SRCS "port/src/secp256k1-embedded/mpy/config/ext_callbacks.c")
-        list(APPEND ADD_SRCS "port/src/secp256k1-embedded/mpy/libsecp256k1.c")
-        set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DHAVE_CONFIG_H")
+        # port/src/secp256k1/secp256k1 is bitcoin-core/secp256k1, the files
+        # next to it are the MicroPython binding
+        list(APPEND ADD_INCLUDE "${mpy_port_dir}/src/secp256k1/secp256k1")
+        list(APPEND ADD_SRCS "port/src/secp256k1/secp256k1/src/secp256k1.c")
+        list(APPEND ADD_SRCS "port/src/secp256k1/secp256k1/src/precomputed_ecmult.c")
+        list(APPEND ADD_SRCS "port/src/secp256k1/secp256k1/src/precomputed_ecmult_gen.c")
+        list(APPEND ADD_SRCS "port/src/secp256k1/ext_callbacks.c")
+        list(APPEND ADD_SRCS "port/src/secp256k1/libsecp256k1.c")
+        # libsecp256k1 is configured through defines. Enable only the modules
+        # the binding uses and pick the smallest precomputed tables: the
+        # default tables would add about 1 MB to the firmware.
+        set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DENABLE_MODULE_RECOVERY=1 -DENABLE_MODULE_EXTRAKEYS=1 -DENABLE_MODULE_SCHNORRSIG=1")
+        set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DECMULT_WINDOW_SIZE=4 -DCOMB_BLOCKS=2 -DCOMB_TEETH=5")
+        set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DUSE_EXTERNAL_DEFAULT_CALLBACKS")
     endif()
     # shannon's entropy
     if(CONFIG_MAIXPY_SHANNON_ENABLE)
