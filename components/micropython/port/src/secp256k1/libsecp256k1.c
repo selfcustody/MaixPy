@@ -38,6 +38,15 @@ STATIC void maybe_init_ctx(){
     ctx = secp256k1_context_preallocated_create((void *)preallocated_ctx, SECP256K1_CONTEXT_NONE);
 }
 
+// zero a buffer that held secret data, through a volatile pointer so the
+// compiler cannot drop the writes as dead stores
+STATIC void secure_wipe(void *buf, size_t len){
+    volatile byte *p = (volatile byte *)buf;
+    while(len--){
+        *p++ = 0;
+    }
+}
+
 // randomize context using 32-byte seed
 STATIC mp_obj_t usecp256k1_context_randomize(const mp_obj_t seed){
     maybe_init_ctx();
@@ -654,17 +663,6 @@ STATIC mp_obj_t usecp256k1_schnorrsig_sign(mp_uint_t n_args, const mp_obj_t *arg
         mp_raise_ValueError(MP_ERROR_TEXT("Secret key should be 32 bytes long or 96 bytes long (keypair)"));
         return mp_const_none;
     }
-    byte keypair[96];
-    if(secbuf.len == 32){
-        int res = secp256k1_keypair_create(ctx, (secp256k1_keypair *)keypair, secbuf.buf);
-        if(!res){
-            mp_raise_ValueError(MP_ERROR_TEXT("Failed to create keypair"));
-            return mp_const_none;
-        }
-    }else{
-        memcpy(keypair, secbuf.buf, 96);
-    }
-    byte sig[64];
 
     mp_buffer_info_t databuf;
     void * data = NULL;
@@ -677,7 +675,35 @@ STATIC mp_obj_t usecp256k1_schnorrsig_sign(mp_uint_t n_args, const mp_obj_t *arg
         }
         data = databuf.buf;
     }
-    int res = secp256k1_schnorrsig_sign32(ctx, sig, msgbuf.buf, (secp256k1_keypair *)keypair, data);
+
+    // keypair holds a copy of the secret key. It is wiped on every way out,
+    // including an exception raised from inside the library by the illegal
+    // argument callback (for example a 96 byte keypair with a zero pubkey).
+    byte keypair[96];
+    byte sig[64];
+    int created = 1;
+    int res = 0;
+    nlr_buf_t nlr;
+    if(nlr_push(&nlr) == 0){
+        if(secbuf.len == 32){
+            created = secp256k1_keypair_create(ctx, (secp256k1_keypair *)keypair, secbuf.buf);
+        }else{
+            memcpy(keypair, secbuf.buf, 96);
+        }
+        if(created){
+            res = secp256k1_schnorrsig_sign32(ctx, sig, msgbuf.buf, (secp256k1_keypair *)keypair, data);
+        }
+        nlr_pop();
+    }else{
+        secure_wipe(keypair, sizeof(keypair));
+        nlr_jump(nlr.ret_val);
+    }
+    secure_wipe(keypair, sizeof(keypair));
+
+    if(!created){
+        mp_raise_ValueError(MP_ERROR_TEXT("Failed to create keypair"));
+        return mp_const_none;
+    }
     if(!res){
         mp_raise_ValueError(MP_ERROR_TEXT("Failed to sign"));
         return mp_const_none;
